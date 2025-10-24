@@ -27,11 +27,15 @@
 	<div class="flexslider" data-interval="{$czhomeslider.speed}" data-pause="{$czhomeslider.pause}">
 		<div class="loadingdiv spinner"></div>
 		<ul class="slides">
-			{foreach from=$czhomeslider.slides item=slide}
+			{foreach from=$czhomeslider.slides item=slide name=sliderLoop}
 				<li class="slide">
-					<a href="{$slide.url}" title="{$slide.legend}">
-						<img src="{$slide.image_url}" alt="{$slide.legend}" title="{$slide.title}" />
-					</a>				
+					<a href="{$slide.url}" title="{$slide.legend|escape:'html':'UTF-8'}">
+						{if $smarty.foreach.sliderLoop.first}
+							<img src="{$slide.image_url}" alt="{$slide.legend|escape:'html':'UTF-8'}" title="{$slide.title|escape:'html':'UTF-8'}" {if isset($slide.size)}{$slide.size}{/if} />
+						{else}
+							<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 400'%3E%3C/svg%3E" data-lazy="{$slide.image_url}" alt="{$slide.legend|escape:'html':'UTF-8'}" title="{$slide.title|escape:'html':'UTF-8'}" {if isset($slide.size)}{$slide.size}{/if} loading="lazy" />
+						{/if}
+					</a>
 				</li>
 			{/foreach}
 		</ul>

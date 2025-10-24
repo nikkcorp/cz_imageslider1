@@ -43,7 +43,7 @@ class Cz_ImageSlider extends Module implements WidgetInterface
     {
         $this->name = 'cz_imageslider';
         $this->tab = 'front_office_features';
-        $this->version = '1.0.0';
+        $this->version = '1.0.1';
         $this->author = 'Codezeel';
         $this->need_instance = 0;
         $this->secure_key = Tools::encrypt($this->name);
@@ -52,7 +52,7 @@ class Cz_ImageSlider extends Module implements WidgetInterface
         parent::__construct();
 
         $this->displayName = $this->getTranslator()->trans('CZ - Image slider', array(), 'Modules.ImageSlider');
-        $this->description = $this->getTranslator()->trans('Display Image Slider on Homepage.', array(), 'Modules.ImageSlider');
+        $this->description = $this->getTranslator()->trans('Display Image Slider on Homepage. Optimized for large catalogs (5000-10000 products).', array(), 'Modules.ImageSlider');
         $this->ps_versions_compliancy = array('min' => '1.7.0.0', 'max' => _PS_VERSION_);
 
         $this->templateFile = 'module:cz_imageslider/views/templates/hook/slider.tpl';
@@ -164,7 +164,8 @@ class Cz_ImageSlider extends Module implements WidgetInterface
             CREATE TABLE IF NOT EXISTS `'._DB_PREFIX_.'czhomeslider` (
                 `id_czhomeslider_slides` int(10) unsigned NOT NULL AUTO_INCREMENT,
                 `id_shop` int(10) unsigned NOT NULL,
-                PRIMARY KEY (`id_czhomeslider_slides`, `id_shop`)
+                PRIMARY KEY (`id_czhomeslider_slides`, `id_shop`),
+                KEY `id_shop` (`id_shop`)
             ) ENGINE='._MYSQL_ENGINE_.' DEFAULT CHARSET=UTF8;
         ');
 
@@ -174,7 +175,9 @@ class Cz_ImageSlider extends Module implements WidgetInterface
               `id_czhomeslider_slides` int(10) unsigned NOT NULL AUTO_INCREMENT,
               `position` int(10) unsigned NOT NULL DEFAULT \'0\',
               `active` tinyint(1) unsigned NOT NULL DEFAULT \'0\',
-              PRIMARY KEY (`id_czhomeslider_slides`)
+              PRIMARY KEY (`id_czhomeslider_slides`),
+              KEY `position` (`position`),
+              KEY `active` (`active`)
             ) ENGINE='._MYSQL_ENGINE_.' DEFAULT CHARSET=UTF8;
         ');
 
@@ -187,7 +190,9 @@ class Cz_ImageSlider extends Module implements WidgetInterface
               `legend` varchar(255) NOT NULL,
               `url` varchar(255) NOT NULL,
               `image` varchar(255) NOT NULL,
-              PRIMARY KEY (`id_czhomeslider_slides`,`id_lang`)
+              `image_size` varchar(100) DEFAULT NULL,
+              PRIMARY KEY (`id_czhomeslider_slides`,`id_lang`),
+              KEY `id_lang` (`id_lang`)
             ) ENGINE='._MYSQL_ENGINE_.' DEFAULT CHARSET=UTF8;
         ');
 
@@ -522,9 +527,24 @@ class Cz_ImageSlider extends Module implements WidgetInterface
         $slides = $this->getSlides(true);
         if (is_array($slides)) {
             foreach ($slides as &$slide) {
-                $slide['sizes'] = @getimagesize((dirname(__FILE__) . DIRECTORY_SEPARATOR . 'views/img' . DIRECTORY_SEPARATOR . $slide['image']));
-                if (isset($slide['sizes'][3]) && $slide['sizes'][3]) {
-                    $slide['size'] = $slide['sizes'][3];
+                // Use cached image size if available
+                if (!empty($slide['image_size'])) {
+                    $slide['size'] = $slide['image_size'];
+                } else {
+                    // Calculate and cache image size
+                    $image_path = dirname(__FILE__) . DIRECTORY_SEPARATOR . 'views/img' . DIRECTORY_SEPARATOR . $slide['image'];
+                    if (file_exists($image_path)) {
+                        $slide['sizes'] = @getimagesize($image_path);
+                        if (isset($slide['sizes'][3]) && $slide['sizes'][3]) {
+                            $slide['size'] = $slide['sizes'][3];
+                            // Store size in database for future use
+                            Db::getInstance()->update(
+                                'czhomeslider_slides_lang',
+                                array('image_size' => pSQL($slide['sizes'][3])),
+                                'id_czhomeslider_slides = '.(int)$slide['id_slide'].' AND id_lang = '.(int)$this->context->language->id
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -543,6 +563,11 @@ class Cz_ImageSlider extends Module implements WidgetInterface
     public function clearCache()
     {
         $this->_clearCache($this->templateFile);
+
+        // Clear custom cache
+        $id_shop = (int)$this->context->shop->id;
+        $id_lang = (int)$this->context->language->id;
+        Cache::clean('czhomeslider_slides_'.$id_shop.'_'.$id_lang.'_*');
     }
 
     public function hookActionShopDataDuplication($params)
@@ -601,23 +626,33 @@ class Cz_ImageSlider extends Module implements WidgetInterface
     public function getSlides($active = null)
     {
         $this->context = Context::getContext();
-        $id_shop = $this->context->shop->id;
-        $id_lang = $this->context->language->id;
+        $id_shop = (int)$this->context->shop->id;
+        $id_lang = (int)$this->context->language->id;
 
-        $slides = Db::getInstance(_PS_USE_SQL_SLAVE_)->executeS('
-            SELECT hs.`id_czhomeslider_slides` as id_slide, hss.`position`, hss.`active`, hssl.`title`,
-            hssl.`url`, hssl.`legend`, hssl.`image`
-            FROM '._DB_PREFIX_.'czhomeslider hs
-            LEFT JOIN '._DB_PREFIX_.'czhomeslider_slides hss ON (hs.id_czhomeslider_slides = hss.id_czhomeslider_slides)
-            LEFT JOIN '._DB_PREFIX_.'czhomeslider_slides_lang hssl ON (hss.id_czhomeslider_slides = hssl.id_czhomeslider_slides)
-            WHERE id_shop = '.(int)$id_shop.'
-            AND hssl.id_lang = '.(int)$id_lang.
-            ($active ? ' AND hss.`active` = 1' : ' ').'
-            ORDER BY hss.position'
-        );
+        // Try to get from cache first
+        $cache_id = 'czhomeslider_slides_'.$id_shop.'_'.$id_lang.'_'.($active ? 'active' : 'all');
+        if (!Cache::isStored($cache_id)) {
+            $slides = Db::getInstance(_PS_USE_SQL_SLAVE_)->executeS('
+                SELECT hs.`id_czhomeslider_slides` as id_slide, hss.`position`, hss.`active`, hssl.`title`,
+                hssl.`url`, hssl.`legend`, hssl.`image`, hssl.`image_size`
+                FROM '._DB_PREFIX_.'czhomeslider hs
+                INNER JOIN '._DB_PREFIX_.'czhomeslider_slides hss ON (hs.id_czhomeslider_slides = hss.id_czhomeslider_slides)
+                INNER JOIN '._DB_PREFIX_.'czhomeslider_slides_lang hssl ON (hss.id_czhomeslider_slides = hssl.id_czhomeslider_slides)
+                WHERE hs.id_shop = '.$id_shop.'
+                AND hssl.id_lang = '.$id_lang.
+                ($active ? ' AND hss.`active` = 1' : ' ').'
+                ORDER BY hss.position ASC'
+            );
 
-        foreach ($slides as &$slide) {
-            $slide['image_url'] = $this->context->link->getMediaLink(_MODULE_DIR_.'cz_imageslider/views/img/'.$slide['image']);
+            if ($slides) {
+                foreach ($slides as &$slide) {
+                    $slide['image_url'] = $this->context->link->getMediaLink(_MODULE_DIR_.'cz_imageslider/views/img/'.$slide['image']);
+                }
+            }
+
+            Cache::store($cache_id, $slides);
+        } else {
+            $slides = Cache::retrieve($cache_id);
         }
 
         return $slides;
@@ -629,14 +664,16 @@ class Cz_ImageSlider extends Module implements WidgetInterface
         $images = array();
 
         if (!isset($id_shop))
-            $id_shop = $this->context->shop->id;
+            $id_shop = (int)$this->context->shop->id;
+
+        $id_slides = (int)$id_slides;
 
         $results = Db::getInstance(_PS_USE_SQL_SLAVE_)->executeS('
             SELECT hssl.`image`, hssl.`id_lang`
             FROM '._DB_PREFIX_.'czhomeslider hs
-            LEFT JOIN '._DB_PREFIX_.'czhomeslider_slides hss ON (hs.id_czhomeslider_slides = hss.id_czhomeslider_slides)
-            LEFT JOIN '._DB_PREFIX_.'czhomeslider_slides_lang hssl ON (hss.id_czhomeslider_slides = hssl.id_czhomeslider_slides)
-            WHERE hs.`id_czhomeslider_slides` = '.(int)$id_slides.' AND hs.`id_shop` = '.(int)$id_shop.
+            INNER JOIN '._DB_PREFIX_.'czhomeslider_slides hss ON (hs.id_czhomeslider_slides = hss.id_czhomeslider_slides)
+            INNER JOIN '._DB_PREFIX_.'czhomeslider_slides_lang hssl ON (hss.id_czhomeslider_slides = hssl.id_czhomeslider_slides)
+            WHERE hs.`id_czhomeslider_slides` = '.$id_slides.' AND hs.`id_shop` = '.$id_shop.
             ($active ? ' AND hss.`active` = 1' : ' ')
         );
 
