@@ -38,11 +38,21 @@ if (Tools::getValue('action') == 'updateSlidesPosition' && Tools::getValue('slid
 {
 	$slides = Tools::getValue('slides');
 
-	foreach ($slides as $position => $id_slide)
-		$res = Db::getInstance()->execute('
-			UPDATE `'._DB_PREFIX_.'czhomeslider_slides` SET `position` = '.(int)$position.'
-			WHERE `id_czhomeslider_slides` = '.(int)$id_slide
-		);
+	// Optimize: Use single query with CASE statement instead of multiple queries
+	if (count($slides) > 0) {
+		$sql = 'UPDATE `'._DB_PREFIX_.'czhomeslider_slides` SET `position` = CASE `id_czhomeslider_slides` ';
+		$ids = array();
+
+		foreach ($slides as $position => $id_slide) {
+			$id_slide = (int)$id_slide;
+			$position = (int)$position;
+			$sql .= 'WHEN '.$id_slide.' THEN '.$position.' ';
+			$ids[] = $id_slide;
+		}
+
+		$sql .= 'END WHERE `id_czhomeslider_slides` IN ('.implode(',', $ids).')';
+		$res = Db::getInstance()->execute($sql);
+	}
 
 	$home_slider->clearCache();
 }

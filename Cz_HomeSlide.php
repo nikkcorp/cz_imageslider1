@@ -96,35 +96,29 @@ class Cz_HomeSlide extends ObjectModel
 
 	public function reOrderPositions()
 	{
-		$id_slide = $this->id;
+		$id_slide = (int)$this->id;
 		$context = Context::getContext();
-		$id_shop = $context->shop->id;
+		$id_shop = (int)$context->shop->id;
 
-		$max = Db::getInstance(_PS_USE_SQL_SLAVE_)->executeS('
-			SELECT MAX(hss.`position`) as position
-			FROM `'._DB_PREFIX_.'czhomeslider_slides` hss, `'._DB_PREFIX_.'czhomeslider` hs
-			WHERE hss.`id_czhomeslider_slides` = hs.`id_czhomeslider_slides` AND hs.`id_shop` = '.(int)$id_shop
+		$max = Db::getInstance(_PS_USE_SQL_SLAVE_)->getValue('
+			SELECT MAX(hss.`position`)
+			FROM `'._DB_PREFIX_.'czhomeslider_slides` hss
+			INNER JOIN `'._DB_PREFIX_.'czhomeslider` hs ON (hss.`id_czhomeslider_slides` = hs.`id_czhomeslider_slides`)
+			WHERE hs.`id_shop` = '.$id_shop
 		);
 
-		if ((int)$max == (int)$id_slide)
+		if ((int)$max == $id_slide)
 			return true;
 
-		$rows = Db::getInstance(_PS_USE_SQL_SLAVE_)->executeS('
-			SELECT hss.`position` as position, hss.`id_czhomeslider_slides` as id_slide
-			FROM `'._DB_PREFIX_.'czhomeslider_slides` hss
-			LEFT JOIN `'._DB_PREFIX_.'czhomeslider` hs ON (hss.`id_czhomeslider_slides` = hs.`id_czhomeslider_slides`)
-			WHERE hs.`id_shop` = '.(int)$id_shop.' AND hss.`position` > '.(int)$this->position
+		// Optimize: use single UPDATE query instead of multiple individual updates
+		$result = Db::getInstance()->execute('
+			UPDATE `'._DB_PREFIX_.'czhomeslider_slides` hss
+			INNER JOIN `'._DB_PREFIX_.'czhomeslider` hs ON (hss.`id_czhomeslider_slides` = hs.`id_czhomeslider_slides`)
+			SET hss.`position` = hss.`position` - 1
+			WHERE hs.`id_shop` = '.$id_shop.' AND hss.`position` > '.(int)$this->position
 		);
 
-		foreach ($rows as $row)
-		{
-			$current_slide = new Cz_HomeSlide($row['id_slide']);
-			--$current_slide->position;
-			$current_slide->update();
-			unset($current_slide);
-		}
-
-		return true;
+		return $result;
 	}
 
 	public static function getAssociatedIdsShop($id_slide)
