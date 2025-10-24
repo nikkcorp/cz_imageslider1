@@ -532,12 +532,16 @@ class Cz_ImageSlider extends Module implements WidgetInterface
                     $slide['size'] = $slide['image_size'];
                 } else {
                     // Calculate and cache image size
-                    $image_path = dirname(__FILE__) . DIRECTORY_SEPARATOR . 'views/img' . DIRECTORY_SEPARATOR . $slide['image'];
-                    if (file_exists($image_path)) {
+                    // Security: Validate image filename to prevent directory traversal
+                    $clean_image = basename($slide['image']);
+                    $image_path = dirname(__FILE__) . DIRECTORY_SEPARATOR . 'views/img' . DIRECTORY_SEPARATOR . $clean_image;
+
+                    if (file_exists($image_path) && is_file($image_path)) {
                         $slide['sizes'] = @getimagesize($image_path);
                         if (isset($slide['sizes'][3]) && $slide['sizes'][3]) {
                             $slide['size'] = $slide['sizes'][3];
                             // Store size in database for future use
+                            // Using pSQL for data safety and (int) for WHERE conditions
                             Db::getInstance()->update(
                                 'czhomeslider_slides_lang',
                                 array('image_size' => pSQL($slide['sizes'][3])),
@@ -564,10 +568,18 @@ class Cz_ImageSlider extends Module implements WidgetInterface
     {
         $this->_clearCache($this->templateFile);
 
-        // Clear custom cache
+        // Clear custom cache for all possible combinations
+        // Cache::clean() does NOT support wildcards in PrestaShop!
         $id_shop = (int)$this->context->shop->id;
-        $id_lang = (int)$this->context->language->id;
-        Cache::clean('czhomeslider_slides_'.$id_shop.'_'.$id_lang.'_*');
+
+        // Clear cache for all languages in current shop
+        $languages = Language::getLanguages(false);
+        foreach ($languages as $lang) {
+            $id_lang = (int)$lang['id_lang'];
+            // Clear both 'active' and 'all' cache keys
+            Cache::clean('czhomeslider_slides_'.$id_shop.'_'.$id_lang.'_active');
+            Cache::clean('czhomeslider_slides_'.$id_shop.'_'.$id_lang.'_all');
+        }
     }
 
     public function hookActionShopDataDuplication($params)

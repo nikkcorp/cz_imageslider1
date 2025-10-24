@@ -38,21 +38,34 @@ if (Tools::getValue('action') == 'updateSlidesPosition' && Tools::getValue('slid
 {
 	$slides = Tools::getValue('slides');
 
-	// Optimize: Use single query with CASE statement instead of multiple queries
-	if (count($slides) > 0) {
-		$sql = 'UPDATE `'._DB_PREFIX_.'czhomeslider_slides` SET `position` = CASE `id_czhomeslider_slides` ';
-		$ids = array();
+	// Security: Validate that slides is an array and not too large (max 100 slides)
+	if (!is_array($slides) || count($slides) == 0 || count($slides) > 100) {
+		die(json_encode(array('error' => 'Invalid slides data')));
+	}
 
-		foreach ($slides as $position => $id_slide) {
-			$id_slide = (int)$id_slide;
-			$position = (int)$position;
-			$sql .= 'WHEN '.$id_slide.' THEN '.$position.' ';
-			$ids[] = $id_slide;
+	// Optimize: Use single query with CASE statement instead of multiple queries
+	// Security: All values are cast to (int) to prevent SQL injection
+	$sql = 'UPDATE `'._DB_PREFIX_.'czhomeslider_slides` SET `position` = CASE `id_czhomeslider_slides` ';
+	$ids = array();
+
+	foreach ($slides as $position => $id_slide) {
+		$id_slide = (int)$id_slide;
+		$position = (int)$position;
+
+		// Additional validation: only positive integers
+		if ($id_slide <= 0 || $position < 0) {
+			continue;
 		}
 
+		$sql .= 'WHEN '.$id_slide.' THEN '.$position.' ';
+		$ids[] = $id_slide;
+	}
+
+	if (count($ids) > 0) {
 		$sql .= 'END WHERE `id_czhomeslider_slides` IN ('.implode(',', $ids).')';
 		$res = Db::getInstance()->execute($sql);
 	}
 
 	$home_slider->clearCache();
+	die(json_encode(array('success' => true)));
 }
